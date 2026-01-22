@@ -46,10 +46,10 @@
       "igst": 0,
       "adjustment": 0,
       "total": 2006,
-      "creditsRemaining": 2006,
+      "creditsRemaining": 0,
       "customerNotes": "",
       "termsAndConditions": "",
-      "status": "OPEN",
+      "status": "CLOSED",
       "pdfTemplate": "Standard Template",
       "createdAt": "2026-01-22T06:00:11.832Z",
       "updatedAt": "2026-01-22T06:00:11.832Z",
@@ -60,6 +60,13 @@
           "timestamp": "2026-01-22T06:00:11.832Z",
           "action": "created",
           "description": "Credit Note created for ₹2,006",
+          "user": "Admin User"
+        },
+        {
+          "id": "2",
+          "timestamp": "2026-01-22T07:54:56.716Z",
+          "action": "credits_applied",
+          "description": "₹2,006 applied to Invoice INV-00051",
           "user": "Admin User"
         }
       ]

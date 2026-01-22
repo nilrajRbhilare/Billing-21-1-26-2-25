@@ -530,7 +530,7 @@
       "depositTo": "Petty Cash",
       "referenceNumber": "",
       "amount": 3000,
-      "unusedAmount": 3000,
+      "unusedAmount": 0,
       "notes": "",
       "sendThankYou": false,
       "status": "PAID",
@@ -592,7 +592,7 @@
       "mode": "upi",
       "depositTo": "Petty Cash",
       "amount": 10100,
-      "unusedAmount": 20,
+      "unusedAmount": 0,
       "bankCharges": 0,
       "tax": "",
       "taxAmount": 0,
@@ -606,7 +606,43 @@
       "amountInWords": "Indian Rupee Ten Thousand One Hundred Only",
       "journalEntries": [],
       "createdAt": "2026-01-22T06:17:20.684Z"
+    },
+    {
+      "id": "pr-1769072428238",
+      "paymentNumber": "77",
+      "date": "2026-01-22",
+      "referenceNumber": "",
+      "customerId": "17",
+      "customerName": "Jagtap pvrt limited",
+      "customerEmail": "",
+      "invoices": [
+        {
+          "invoiceId": "1769071987791",
+          "invoiceNumber": "INV-00053",
+          "invoiceDate": "2026-01-22",
+          "invoiceAmount": 20000,
+          "amountDue": 20000,
+          "paymentAmount": 19000
+        }
+      ],
+      "mode": "cash",
+      "depositTo": "Petty Cash",
+      "amount": 19000,
+      "unusedAmount": 0,
+      "bankCharges": 0,
+      "tax": "",
+      "taxAmount": 0,
+      "notes": "Payment for INV-00053",
+      "attachments": [],
+      "sendThankYou": false,
+      "status": "PAID",
+      "paymentType": "invoice_payment",
+      "placeOfSupply": "27 - Maharashtra",
+      "descriptionOfSupply": "",
+      "amountInWords": "Indian Rupee Nineteen Thousand Only",
+      "journalEntries": [],
+      "createdAt": "2026-01-22T09:00:28.207Z"
     }
   ],
-  "nextPaymentNumber": 77
+  "nextPaymentNumber": 78
 }

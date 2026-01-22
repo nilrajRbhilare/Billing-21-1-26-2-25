@@ -902,6 +902,63 @@ export async function registerRoutes(
     }
   });
 
+  // Get Available Credits API
+  app.get("/api/customers/:id/available-credits", (req: Request, res: Response) => {
+    try {
+      const customerId = req.params.id;
+
+      // Get payments with unused amounts
+      const paymentsData = readPaymentsReceivedData();
+      const customerPayments = (paymentsData.paymentsReceived || [])
+        .filter((p: any) => String(p.customerId) === String(customerId) && (p.unusedAmount || 0) > 0)
+        .map((p: any) => ({
+          id: p.id,
+          type: 'payment' as const,
+          transactionNumber: p.paymentNumber,
+          transactionDate: p.date,
+          creditAmount: p.amount || 0,
+          creditsAvailable: p.unusedAmount || 0
+        }));
+
+      // Get credit notes with remaining balance
+      const creditNotesData = readCreditNotesData();
+      const customerCreditNotes = (creditNotesData.creditNotes || [])
+        .filter((cn: any) => String(cn.customerId) === String(customerId) && (cn.creditsRemaining || 0) > 0)
+        .map((cn: any) => ({
+          id: cn.id,
+          type: 'credit_note' as const,
+          transactionNumber: cn.creditNoteNumber,
+          transactionDate: cn.date,
+          creditAmount: cn.total || 0,
+          creditsAvailable: cn.creditsRemaining || 0
+        }));
+
+      // Combine and sort by date (FIFO - oldest first)
+      // Credit notes first, then payments (as per user requirement)
+      const creditNoteSources = customerCreditNotes.sort((a: any, b: any) =>
+        new Date(a.transactionDate).getTime() - new Date(b.transactionDate).getTime()
+      );
+      const paymentSources = customerPayments.sort((a: any, b: any) =>
+        new Date(a.transactionDate).getTime() - new Date(b.transactionDate).getTime()
+      );
+
+      const sources = [...creditNoteSources, ...paymentSources];
+      const totalAvailable = sources.reduce((sum, s) => sum + s.creditsAvailable, 0);
+
+      res.json({
+        success: true,
+        data: {
+          customerId,
+          totalAvailable,
+          sources
+        }
+      });
+    } catch (error) {
+      console.error('Error fetching available credits:', error);
+      res.status(500).json({ success: false, error: "Failed to fetch available credits" });
+    }
+  });
+
   // Email Communication API
   app.get("/api/email/logs", (req: Request, res: Response) => {
     try {
@@ -2692,6 +2749,210 @@ export async function registerRoutes(
       res.json({ success: true, data: existingInvoice, paymentReceived: newPaymentReceived });
     } catch (error) {
       res.status(500).json({ success: false, message: 'Failed to record payment' });
+    }
+  });
+
+  // Apply Credits to Invoice API
+  app.post("/api/invoices/:id/apply-credits", (req: Request, res: Response) => {
+    try {
+      const invoiceId = req.params.id;
+      const { credits } = req.body; // Array of {sourceId, sourceType, amountToApply}
+
+      if (!credits || !Array.isArray(credits) || credits.length === 0) {
+        return res.status(400).json({ success: false, message: 'No credits provided' });
+      }
+
+      // Read invoice
+      const invoicesData = readInvoicesData();
+      const invoiceIndex = invoicesData.invoices.findIndex((inv: any) => inv.id === invoiceId);
+
+      if (invoiceIndex === -1) {
+        return res.status(404).json({ success: false, message: 'Invoice not found' });
+      }
+
+      const invoice = invoicesData.invoices[invoiceIndex];
+
+      if (invoice.balanceDue <= 0) {
+        return res.status(400).json({ success: false, message: 'Invoice is already fully paid' });
+      }
+
+      // Read credit sources
+      const paymentsData = readPaymentsReceivedData();
+      const creditNotesData = readCreditNotesData();
+
+      // Validate all credits and calculate total
+      let totalCreditAmount = 0;
+      const validatedCredits: any[] = [];
+
+      for (const credit of credits) {
+        const { sourceId, sourceType, amountToApply } = credit;
+
+        if (!sourceId || !sourceType || amountToApply <= 0) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid credit: ${JSON.stringify(credit)}`
+          });
+        }
+
+        let source: any;
+        let availableAmount: number;
+
+        if (sourceType === 'payment') {
+          source = paymentsData.paymentsReceived.find((p: any) => p.id === sourceId);
+          if (!source) {
+            return res.status(404).json({
+              success: false,
+              message: `Payment ${sourceId} not found`
+            });
+          }
+          availableAmount = source.unusedAmount || 0;
+        } else if (sourceType === 'credit_note') {
+          source = creditNotesData.creditNotes.find((cn: any) => cn.id === sourceId);
+          if (!source) {
+            return res.status(404).json({
+              success: false,
+              message: `Credit note ${sourceId} not found`
+            });
+          }
+          availableAmount = source.creditsRemaining || 0;
+        } else {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid source type: ${sourceType}`
+          });
+        }
+
+        if (amountToApply > availableAmount) {
+          return res.status(400).json({
+            success: false,
+            message: `Amount ${amountToApply} exceeds available ${availableAmount} for ${sourceType} ${source.transactionNumber || source.paymentNumber || source.creditNoteNumber}`
+          });
+        }
+
+        totalCreditAmount += amountToApply;
+        validatedCredits.push({
+          sourceId,
+          sourceType,
+          amountToApply,
+          source,
+          transactionNumber: source.paymentNumber || source.creditNoteNumber
+        });
+      }
+
+      if (totalCreditAmount > invoice.balanceDue) {
+        return res.status(400).json({
+          success: false,
+          message: `Total credit amount ${totalCreditAmount} exceeds invoice balance ${invoice.balanceDue}`
+        });
+      }
+
+      // Apply credits
+      const now = new Date().toISOString();
+      const updatedSources: any[] = [];
+
+      // Initialize creditsApplied array if it doesn't exist
+      if (!invoice.creditsApplied) {
+        invoice.creditsApplied = [];
+      }
+
+      for (const credit of validatedCredits) {
+        const { sourceId, sourceType, amountToApply, source, transactionNumber } = credit;
+
+        // Update source
+        if (sourceType === 'payment') {
+          const paymentIndex = paymentsData.paymentsReceived.findIndex((p: any) => p.id === sourceId);
+          paymentsData.paymentsReceived[paymentIndex].unusedAmount -= amountToApply;
+          updatedSources.push({
+            sourceId,
+            sourceType,
+            transactionNumber,
+            newBalance: paymentsData.paymentsReceived[paymentIndex].unusedAmount
+          });
+        } else if (sourceType === 'credit_note') {
+          const cnIndex = creditNotesData.creditNotes.findIndex((cn: any) => cn.id === sourceId);
+          creditNotesData.creditNotes[cnIndex].creditsRemaining -= amountToApply;
+
+          // Update status if fully used
+          if (creditNotesData.creditNotes[cnIndex].creditsRemaining <= 0) {
+            creditNotesData.creditNotes[cnIndex].status = 'CLOSED';
+            creditNotesData.creditNotes[cnIndex].creditsRemaining = 0;
+          }
+
+          // Add activity log to credit note
+          if (!creditNotesData.creditNotes[cnIndex].activityLogs) {
+            creditNotesData.creditNotes[cnIndex].activityLogs = [];
+          }
+          creditNotesData.creditNotes[cnIndex].activityLogs.push({
+            id: String(creditNotesData.creditNotes[cnIndex].activityLogs.length + 1),
+            timestamp: now,
+            action: 'credits_applied',
+            description: `₹${amountToApply.toLocaleString('en-IN')} applied to Invoice ${invoice.invoiceNumber}`,
+            user: req.body.appliedBy || 'Admin User'
+          });
+
+          updatedSources.push({
+            sourceId,
+            sourceType,
+            transactionNumber,
+            newBalance: creditNotesData.creditNotes[cnIndex].creditsRemaining
+          });
+        }
+
+        // Record application in invoice
+        invoice.creditsApplied.push({
+          id: `ca-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+          sourceId,
+          sourceType,
+          sourceNumber: transactionNumber,
+          amount: amountToApply,
+          appliedDate: now,
+          appliedBy: req.body.appliedBy || 'Admin User'
+        });
+      }
+
+      // Update invoice
+      invoice.amountPaid = (invoice.amountPaid || 0) + totalCreditAmount;
+      invoice.balanceDue = Math.max(0, invoice.total - invoice.amountPaid);
+
+      if (invoice.balanceDue <= 0) {
+        invoice.status = 'PAID';
+        invoice.balanceDue = 0;
+      } else if (invoice.amountPaid > 0) {
+        invoice.status = 'PARTIALLY_PAID';
+      }
+
+      invoice.updatedAt = now;
+
+      // Add activity log
+      if (!invoice.activityLogs) {
+        invoice.activityLogs = [];
+      }
+      invoice.activityLogs.push({
+        id: String(invoice.activityLogs.length + 1),
+        timestamp: now,
+        action: 'credits_applied',
+        description: `Credits of ₹${totalCreditAmount.toLocaleString('en-IN')} applied from ${validatedCredits.length} source(s)`,
+        user: req.body.appliedBy || 'Admin User'
+      });
+
+      // Save all data
+      invoicesData.invoices[invoiceIndex] = invoice;
+      writeInvoicesData(invoicesData);
+      writePaymentsReceivedData(paymentsData);
+      writeCreditNotesData(creditNotesData);
+
+      res.json({
+        success: true,
+        data: {
+          invoice,
+          creditsApplied: totalCreditAmount,
+          newBalance: invoice.balanceDue,
+          updatedSources
+        }
+      });
+    } catch (error) {
+      console.error('Error applying credits:', error);
+      res.status(500).json({ success: false, message: 'Failed to apply credits' });
     }
   });
 

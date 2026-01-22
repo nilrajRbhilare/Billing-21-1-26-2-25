@@ -47,8 +47,10 @@ import {
     Mail,
     Copy,
     ArrowUpDown,
-    RefreshCw
+    RefreshCw,
+    Info
 } from "lucide-react";
+import ApplyCreditsDialog from "@/components/ApplyCreditsDialog";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -427,6 +429,8 @@ export default function Invoices() {
     const [refundReason, setRefundReason] = useState("");
     const [branding, setBranding] = useState<any>(null);
     const [isSearchVisible, setIsSearchVisible] = useState(false);
+    const [applyCreditsDialogOpen, setApplyCreditsDialogOpen] = useState(false);
+    const [availableCredits, setAvailableCredits] = useState<number>(0);
     const invoicePdfRef = useRef<HTMLDivElement>(null);
     const { currentOrganization } = useOrganization();
 
@@ -467,9 +471,27 @@ export default function Invoices() {
             if (response.ok) {
                 const data = await response.json();
                 setSelectedInvoice(data.data);
+
+                // Fetch available credits for the customer
+                if (data.data.customerId) {
+                    fetchAvailableCredits(data.data.customerId);
+                }
             }
         } catch (error) {
             console.error('Failed to fetch invoice detail:', error);
+        }
+    };
+
+    const fetchAvailableCredits = async (customerId: string) => {
+        try {
+            const response = await fetch(`/api/customers/${customerId}/available-credits`);
+            if (response.ok) {
+                const data = await response.json();
+                setAvailableCredits(data.data.totalAvailable || 0);
+            }
+        } catch (error) {
+            console.error('Failed to fetch available credits:', error);
+            setAvailableCredits(0);
         }
     };
 
@@ -1223,6 +1245,18 @@ export default function Invoices() {
                                     <CreditCard className="h-3.5 w-3.5" />
                                     Record Payment
                                 </Button>
+                                {availableCredits > 0 && selectedInvoice.balanceDue > 0 && (
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-8 gap-1.5 text-blue-600 border-blue-200 hover:bg-blue-50"
+                                        onClick={() => setApplyCreditsDialogOpen(true)}
+                                        data-testid="button-apply-credits"
+                                    >
+                                        <Info className="h-3.5 w-3.5" />
+                                        Apply Credits
+                                    </Button>
+                                )}
                                 {(selectedInvoice?.amountPaid || 0) > 0 && (
                                     <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => {
                                         setRefundAmount("");
@@ -1743,6 +1777,18 @@ export default function Invoices() {
                     </ResizablePanel>
                 )}
             </ResizablePanelGroup>
+
+            {selectedInvoice && (
+                <ApplyCreditsDialog
+                    open={applyCreditsDialogOpen}
+                    onClose={() => setApplyCreditsDialogOpen(false)}
+                    invoice={selectedInvoice}
+                    onSuccess={() => {
+                        fetchInvoiceDetail(selectedInvoice.id);
+                        fetchInvoices();
+                    }}
+                />
+            )}
         </div >
     );
 }
